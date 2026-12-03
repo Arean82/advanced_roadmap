@@ -3,6 +3,7 @@
 require 'csv'
 
 class MilestonesController < ApplicationController
+  accept_api_auth :index, :show, :create, :update, :destroy
   
   menu_item :roadmap
   self.model_object = Milestone

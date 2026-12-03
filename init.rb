@@ -1,6 +1,17 @@
 # encoding: UTF-8
 
 require_relative 'lib/advanced_roadmap/view_hooks'
+require_relative 'lib/advanced_roadmap/application_helper_patch'
+require_relative 'lib/advanced_roadmap/issue_patch'
+require_relative 'lib/advanced_roadmap/project_patch'
+require_relative 'lib/advanced_roadmap/projects_helper_patch'
+require_relative 'lib/advanced_roadmap/query_patch'
+require_relative 'lib/advanced_roadmap/version_patch'
+require_relative 'lib/advanced_roadmap/versions_controller_patch'
+require_relative 'lib/advanced_roadmap/calendars_controller_patch'
+require_relative 'lib/advanced_roadmap/journal_patch'
+require_relative 'lib/advanced_roadmap/redmine_helpers_gantt_patch'
+require_relative 'lib/advanced_roadmap/redmine_i18n_patch'
 
 Redmine::Plugin.register :advanced_roadmap do
   name 'Advanced roadmap & milestones plugin v4'
@@ -31,6 +42,7 @@ end
 
 Rails.configuration.to_prepare do
   ApplicationHelper.send(:include, AdvancedRoadmap::ApplicationHelperPatch) unless ApplicationHelper.included_modules.include?(AdvancedRoadmap::ApplicationHelperPatch)
+  ActionView::Base.send(:include, AdvancedRoadmap::ApplicationHelperPatch) unless ActionView::Base.included_modules.include?(AdvancedRoadmap::ApplicationHelperPatch)
   CalendarsController.send(:include, AdvancedRoadmap::CalendarsControllerPatch) unless CalendarsController.included_modules.include?(AdvancedRoadmap::CalendarsControllerPatch)
   Issue.send(:include, AdvancedRoadmap::IssuePatch) unless Issue.included_modules.include?(AdvancedRoadmap::IssuePatch)
   Journal.send(:include, AdvancedRoadmap::JournalPatch) unless Journal.included_modules.include?(AdvancedRoadmap::JournalPatch)
