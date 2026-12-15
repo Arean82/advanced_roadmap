@@ -1,0 +1,127 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PLUGIN_NAME: advanced_roadmap
+
+jobs:
+  lint:
+    name: Static validation
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.3'
+
+      - name: Check Ruby syntax
+        run: |
+          find . -name '*.rb' -not -path './.git/*' -print0 | xargs -0 -n1 ruby -c
+
+      - name: Validate locale YAML files
+        run: |
+          ruby -ryaml -e 'Dir["config/locales/*.yml"].sort.each { |file| YAML.load_file(file) }'
+
+  test:
+    name: Redmine ${{ matrix.redmine }} / Ruby ${{ matrix.ruby }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - redmine: '7.0.4'
+            ruby: '3.3'
+          - redmine: '6.1.7'
+            ruby: '3.3'
+          - redmine: '5.1.13'
+            ruby: '3.2'
+    steps:
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --quiet libmagickwand-dev
+
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+        with:
+          path: plugin
+
+      - name: Checkout Redmine ${{ matrix.redmine }}
+        uses: actions/checkout@v4
+        with:
+          repository: redmine/redmine
+          ref: ${{ matrix.redmine }}
+          path: redmine
+
+      - name: Install plugin into Redmine
+        run: |
+          cp -a plugin redmine/plugins/advanced_roadmap
+          rm -rf redmine/plugins/advanced_roadmap/.git
+
+      - name: Set up Ruby and install gems
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          working-directory: redmine
+          bundler-cache: true
+
+      - name: Configure test database
+        working-directory: redmine
+        run: |
+          cat > config/database.yml <<'EOF'
+          test:
+            adapter: sqlite3
+            database: db/test.sqlite3
+          EOF
+
+      - name: Prepare test database
+        working-directory: redmine
+        env:
+          RAILS_ENV: test
+        run: |
+          bundle exec rake db:create db:migrate
+          bundle exec rake redmine:plugins:migrate NAME=advanced_roadmap
+
+      - name: Run plugin tests
+        working-directory: redmine
+        env:
+          RAILS_ENV: test
+        run: bundle exec rake redmine:plugins:test NAME=advanced_roadmap
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [lint, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout plugin
+        uses: actions/checkout@v4
+
+      - name: Package plugin archive
+        run: |
+          mkdir -p dist
+          zip -r "dist/${PLUGIN_NAME}-${GITHUB_REF_NAME}.zip" . \
+            -x '.git/*' '.github/*' 'dist/*'
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "dist/${PLUGIN_NAME}-${GITHUB_REF_NAME}.zip" \
+            --title "${PLUGIN_NAME} ${GITHUB_REF_NAME}" \
+            --generate-notes
