@@ -100,7 +100,7 @@ class AdvancedRoadmapApiTest < Redmine::ApiTest::Base
         :headers => credentials('admin')
       )
     end
-    assert_response :unprocessable_content
+    assert_response 422
 
     payload = JSON.parse(response.body)
     assert_kind_of Array, payload['errors']
@@ -115,7 +115,7 @@ class AdvancedRoadmapApiTest < Redmine::ApiTest::Base
         :headers => credentials('admin')
       )
     end
-    assert_response :unprocessable_content
+    assert_response 422
   end
 
   def test_update_milestone_json
@@ -142,7 +142,7 @@ class AdvancedRoadmapApiTest < Redmine::ApiTest::Base
       :params => { :milestone => { :name => '' } },
       :headers => credentials('admin')
     )
-    assert_response :unprocessable_content
+    assert_response 422
     assert_equal 'API Milestone', @milestone.reload.name
   end
 
