@@ -71,14 +71,14 @@ The plugin declares `requires_redmine :version_or_higher => '5.0.0'`.
 1. Clone the plugin into your Redmine `plugins` directory:
 
    ```bash
-   cd /path/to/redmine/plugins
+   cd $REDMINE_HOME     # your Redmine home directory (or cd /path/to/redmine )
    git clone https://github.com/Arean82/advanced_roadmap.git
    ```
 
 2. From your Redmine root directory, install the gem dependencies:
 
    ```bash
-   cd /path/to/redmine
+   cd $REDMINE_HOME     # your Redmine home directory (or cd /path/to/redmine )
    bundle config set --local without 'development test'
    bundle install
    ```
