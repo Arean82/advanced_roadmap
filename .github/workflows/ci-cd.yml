@@ -36,7 +36,7 @@ jobs:
 
   test:
     name: Redmine ${{ matrix.redmine }} / Ruby ${{ matrix.ruby }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -70,13 +70,6 @@ jobs:
           cp -a plugin redmine/plugins/advanced_roadmap
           rm -rf redmine/plugins/advanced_roadmap/.git
 
-      - name: Set up Ruby and install gems
-        uses: ruby/setup-ruby@v1
-        with:
-          ruby-version: ${{ matrix.ruby }}
-          working-directory: redmine
-          bundler-cache: true
-
       - name: Configure test database
         working-directory: redmine
         run: |
@@ -85,6 +78,13 @@ jobs:
             adapter: sqlite3
             database: db/test.sqlite3
           EOF
+
+      - name: Set up Ruby and install gems
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: ${{ matrix.ruby }}
+          working-directory: redmine
+          bundler-cache: true
 
       - name: Prepare test database
         working-directory: redmine
