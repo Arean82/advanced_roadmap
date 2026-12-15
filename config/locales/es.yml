@@ -28,3 +28,4 @@ es:
   notice_unable_delete_milestone: "No se puede borrar el %{milestone_label}."
   permission_manage_milestones: "Administrar hitos"
   permission_view_issue_estimated_hours: "Ver horas estimadas"
+  error_invalid_version_ids: "ID de versión no válido: %{ids}"

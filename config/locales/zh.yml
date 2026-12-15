@@ -22,3 +22,4 @@ zh:
   notice_unable_delete_milestone: "不能删除里程碑 %{milestone_label}."
   permission_manage_milestones: "管理里程碑"
   permission_view_issue_estimated_hours: "查看预估工时"
+  error_invalid_version_ids: "无效的版本 ID：%{ids}"

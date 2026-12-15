@@ -19,3 +19,4 @@ de:
   notice_unable_delete_milestone: "%{milestone_label} konnte nicht entfernt werden."
   permission_manage_milestones: "Meilensteine verwalten"
   permission_view_issue_estimated_hours: "View veranschlagten Stunden"
+  error_invalid_version_ids: "Ungültige Versions-ID: %{ids}"

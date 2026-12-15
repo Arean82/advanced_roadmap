@@ -19,3 +19,4 @@ pl:
   notice_unable_delete_milestone: "Nie można usunąć kamień %{milestone_label}."
   permission_manage_milestones: "Zarządzaj etapami"
   permission_view_issue_estimated_hours: "Zobacz szacuje godzin"
+  error_invalid_version_ids: "Nieprawidłowy identyfikator wersji: %{ids}"

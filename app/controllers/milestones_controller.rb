@@ -4,7 +4,7 @@ require 'csv'
 
 class MilestonesController < ApplicationController
   accept_api_auth :index, :show, :create, :update, :destroy
-  
+
   menu_item :roadmap
   self.model_object = Milestone
 
@@ -13,8 +13,13 @@ class MilestonesController < ApplicationController
   before_action :find_project_from_association,
                 :only => [:show, :edit, :update, :destroy]
   before_action :find_project_by_project_id,
-                :only => [:new, :create, :index]
-  before_action :authorize, :except => [:show, :total_graph, :index]
+                :only => [:new, :create]
+  before_action :find_optional_project_for_index,
+                :only => [:index]
+  before_action :authorize_view,
+                :only => [:index, :show]
+  before_action :authorize,
+                :only => [:new, :create, :edit, :update, :destroy]
 
   helper :custom_fields
   helper :projects
@@ -24,80 +29,32 @@ class MilestonesController < ApplicationController
   include VersionsHelper
 
   def index
-    @milestones = @project ? @project.milestones.sort : Milestone.all.sort
+    scope = @project ? Milestone.visible.where(:project_id => @project.id) : Milestone.visible
+    @total_count = scope.count
+    @offset, @limit = api_offset_and_limit
+    @milestones = (scope.to_a.sort[@offset, @limit] || [])
 
     respond_to do |format|
-      format.html { redirect_to project_path(@project, :tab => 'settings') if @project }
-      format.json do
-        render :json => {
-          :milestones => @milestones.map do |m|
-            totals = Version.calculate_totals(m.versions)
-            {
-              :id => m.id,
-              :name => m.name,
-              :description => m.description,
-              :project_id => m.project_id,
-              :milestone_effective_date => m.milestone_effective_date,
-              :completed => m.completed?,
-              :overdue => m.overdue?,
-              :at_risk => m.at_risk?(totals),
-              :versions_count => m.versions.count,
-              :totals => {
-                :estimated_hours => totals[:estimated_hours],
-                :spent_hours => totals[:spent_hours],
-                :rest_hours => totals[:rest_hours],
-                :parallel_rest_hours => totals[:parallel_rest_hours],
-                :completed_pourcent => totals[:completed_pourcent]
-              }
-            }
-          end
-        }
+      format.html do
+        if @project
+          redirect_to project_path(@project, :tab => 'settings')
+        else
+          render_404
+        end
       end
+      format.api { render_milestones_api }
     end
   end
 
   def show
-    projects = {}
-    @milestone.versions.each do |version|
-      version.fixed_issues.each do |issue|
-        if !(projects.include?(issue.project.id))
-          projects[issue.project.id] = issue.project.id
-        end
-      end
-    end
-    Version.sort_versions(@milestone.versions)
-    @more_than_one_project = (projects.length > 1)
     @totals = Version.calculate_totals(@milestone.versions)
+    @more_than_one_project = @milestone.versions.map(&:project_id).uniq.length > 1
 
     respond_to do |format|
-      format.html
-      format.json do
-        render :json => {
-          :milestone => {
-            :id => @milestone.id,
-            :name => @milestone.name,
-            :description => @milestone.description,
-            :milestone_effective_date => @milestone.milestone_effective_date,
-            :completed => @milestone.completed?,
-            :overdue => @milestone.overdue?,
-            :at_risk => @milestone.at_risk?(@totals),
-            :totals => @totals,
-            :versions => @milestone.versions.map do |v|
-              {
-                :id => v.id,
-                :name => v.name,
-                :status => v.status,
-                :effective_date => v.effective_date,
-                :completed_percent => v.completed_percent,
-                :closed_percent => v.closed_percent,
-                :estimated_hours => v.estimated_hours,
-                :spent_hours => v.spent_hours,
-                :rest_hours => v.rest_hours
-              }
-            end
-          }
-        }
+      format.html do
+        Version.sort_versions(@milestone.versions)
       end
+      format.api { render_milestone_api(@milestone) }
       format.csv do
         csv_data = generate_milestone_csv(@milestone, @totals)
         send_data csv_data, :type => 'text/csv; header=present', :filename => "milestone-#{@milestone.id}-#{Date.today}.csv"
@@ -115,20 +72,36 @@ class MilestonesController < ApplicationController
 
   def create
     @milestone = Milestone.new(:user_id => User.current.id, :project_id => @project.id)
-    @milestone.safe_attributes = params[:milestone]
-    if request.post? and @milestone.save
-      if params[:versions]
-        params[:versions].each do |version|
-          milestone_version = MilestoneVersion.new
-          milestone_version.milestone_id = @milestone.id
-          milestone_version.version_id = version
-          milestone_version.save
+    @milestone.safe_attributes = params[:milestone] if params[:milestone].present?
+
+    version_ids = version_ids_param
+    invalid_ids = invalid_version_ids(version_ids)
+
+    if request.post? && invalid_ids.empty? && @milestone.save
+      sync_versions(version_ids) unless version_ids.nil?
+      respond_to do |format|
+        format.html do
+          flash[:notice] = l(:notice_successful_create)
+          redirect_to :controller => :projects, :action => :settings, :tab => 'milestones', :id => @project
         end
-       end
-      flash[:notice] = l(:notice_successful_create)
-      redirect_to :controller => :projects, :action => :settings, :tab => 'milestones', :id => @project
+        format.api do
+          render_milestone_api(@milestone, :status => :created, :location => milestone_url(@milestone))
+        end
+      end
+    else
+      invalid_ids.each do |id|
+        @milestone.errors.add(:base, l(:error_invalid_version_ids, :ids => id))
+      end
+      respond_to do |format|
+        format.html do
+          @projects = Project.active.sort { |a, b| a.name.downcase <=> b.name.downcase }
+          @versions = @project.versions
+          render :action => 'new'
+        end
+        format.api { render_validation_errors(@milestone) }
+      end
     end
-  rescue ActiveRecord::RecordNotFound => e
+  rescue ActiveRecord::RecordNotFound
     render_404
   end
 
@@ -138,49 +111,211 @@ class MilestonesController < ApplicationController
   end
 
   def update
-    @projects = Project.all.sort { |a, b| a.name.downcase <=> b.name.downcase }
-    @versions = @project.versions
-    versions_to_delete = @milestone.versions
-    versions_to_add = []
-    if params[:versions]
-      params[:versions].each do |version|
-        index = @milestone.versions.index(version)
-        if index != nil
-          versions_to_delete.remove(index)
-        else
-          versions_to_add << version
+    @milestone.safe_attributes = params[:milestone] if params[:milestone].present?
+
+    version_ids = version_ids_param
+    invalid_ids = invalid_version_ids(version_ids)
+
+    if invalid_ids.empty? && @milestone.save
+      sync_versions(version_ids) unless version_ids.nil?
+      respond_to do |format|
+        format.html do
+          flash[:notice] = l(:notice_successful_update)
+          redirect_to :controller => :projects, :action => :settings, :tab => 'milestones', :id => @project
         end
+        format.api { render_api_ok }
+      end
+    else
+      invalid_ids.each do |id|
+        @milestone.errors.add(:base, l(:error_invalid_version_ids, :ids => id))
+      end
+      respond_to do |format|
+        format.html do
+          @projects = Project.active.sort { |a, b| a.name.downcase <=> b.name.downcase }
+          @versions = @project.versions
+          render :action => 'edit'
+        end
+        format.api { render_validation_errors(@milestone) }
       end
     end
-    @milestone.safe_attributes = params[:milestone]
-    versions_to_delete.each do |version|
-      milestone_version = MilestoneVersion.where(:milestone_id => @milestone.id, :version_id => version.id).first
-      milestone_version.destroy
-    end
-    versions_to_add.each do |version|
-      milestone_version = MilestoneVersion.new
-      milestone_version.milestone_id = @milestone.id
-      milestone_version.version_id = version
-      milestone_version.save
-    end
-    flash[:notice] = l(:notice_successful_update)
-    redirect_to :controller => :projects, :action => :settings, :tab => 'milestones', :id => @project
   end
 
   def destroy
     @milestone.destroy
-    redirect_to :controller => :projects, :action => :settings, :tab => 'milestones', :id => @project
-  rescue
-    flash[:error] = l(:notice_unable_delete_milestone, :milestone_label => milestone_label)
-    redirect_to :controller => :projects, :action => :settings, :tab => 'milestones', :id => @project
+    respond_to do |format|
+      format.html do
+        redirect_to :controller => :projects, :action => :settings, :tab => 'milestones', :id => @project
+      end
+      format.api { render_api_ok }
+    end
+  rescue StandardError
+    message = l(:notice_unable_delete_milestone, :milestone_label => milestone_label)
+    respond_to do |format|
+      format.html do
+        flash[:error] = message
+        redirect_to :controller => :projects, :action => :settings, :tab => 'milestones', :id => @project
+      end
+      format.api { render_api_errors(message) }
+    end
   end
 
   def total_graph
-    # Fallback to redirect or 204
     head :no_content
   end
 
-private
+  private
+
+  def find_optional_project_for_index
+    return if params[:project_id].blank?
+    @project = Project.find_by(:id => params[:project_id])
+    render_404 unless @project
+  end
+
+  def authorize_view
+    return true if @project.nil?
+    return true if User.current.allowed_to?(:view_issues, @project)
+
+    deny_access
+    false
+  end
+
+  def version_ids_param
+    list = params[:version_ids]
+    list = params[:versions] if list.blank? && params[:versions].present?
+    if list.blank? && params[:milestone].respond_to?(:[])
+      list = params[:milestone][:version_ids]
+    end
+    return nil if list.nil?
+
+    values = list.is_a?(Array) ? list : list.to_s.split(',')
+    values.map { |value| value.to_i }.reject { |value| value <= 0 }.uniq
+  end
+
+  def invalid_version_ids(ids)
+    return [] if ids.nil?
+
+    allowed_ids = Version.visible(User.current).where(:id => ids).pluck(:id)
+    ids - allowed_ids
+  end
+
+  def sync_versions(ids)
+    ids = Array(ids).map(&:to_i).uniq
+    existing_ids = @milestone.versions.pluck(:id)
+
+    (existing_ids - ids).each do |version_id|
+      MilestoneVersion.where(:milestone_id => @milestone.id, :version_id => version_id).destroy_all
+    end
+    (ids - existing_ids).each do |version_id|
+      MilestoneVersion.create(:milestone_id => @milestone.id, :version_id => version_id)
+    end
+  end
+
+  def can_view_estimated_hours?(project)
+    User.current.allowed_to?(:view_issue_estimated_hours, project)
+  end
+
+  def can_view_time_entries?(project)
+    User.current.allowed_to?(:view_time_entries, project)
+  end
+
+  def render_milestones_api
+    payload = {
+      :milestones => @milestones.map { |milestone| milestone_api_json(milestone) },
+      :total_count => @total_count,
+      :offset => @offset,
+      :limit => @limit
+    }
+    if request.format.xml?
+      render :xml => payload.to_xml(:root => 'milestones_response')
+    else
+      render :json => payload
+    end
+  end
+
+  def render_milestone_api(milestone, options = {})
+    data = milestone_api_json(milestone, :include_versions => true)
+    status = options[:status] || :ok
+    location = options[:location]
+    if request.format.xml?
+      render :xml => data.to_xml(:root => 'milestone'), :status => status, :location => location
+    else
+      render :json => { :milestone => data }, :status => status, :location => location
+    end
+  end
+
+  def milestone_api_json(milestone, options = {})
+    project = milestone.project
+    versions = milestone.versions.select { |version| version.visible? }
+    totals = Version.calculate_totals(versions)
+    data = {
+      :id => milestone.id,
+      :project => { :id => project.id, :name => project.name },
+      :name => milestone.name,
+      :description => milestone.description,
+      :milestone_effective_date => milestone.milestone_effective_date,
+      :completed => milestone.completed?,
+      :overdue => milestone.overdue?,
+      :at_risk => milestone.at_risk?(totals),
+      :versions_count => versions.size,
+      :totals => totals_api_json(totals, project),
+      :created_on => milestone.created_on,
+      :updated_on => milestone.updated_on
+    }
+    if options[:include_versions]
+      data[:versions] = versions.sort.map { |version| version_api_json(version) }
+    end
+    data
+  end
+
+  def totals_api_json(totals, project)
+    data = {
+      :completed_pourcent => totals[:completed_pourcent],
+      :closed_pourcent => totals[:closed_pourcent],
+      :issues_count => totals[:issues_count],
+      :open_issues_count => totals[:open_issues_count],
+      :closed_issues_count => totals[:closed_issues_count]
+    }
+    if can_view_estimated_hours?(project)
+      data[:estimated_hours] = totals[:estimated_hours]
+    end
+    if can_view_time_entries?(project) && can_view_estimated_hours?(project)
+      data[:spent_hours] = totals[:spent_hours]
+      data[:rest_hours] = totals[:rest_hours]
+      data[:speed_rest_hours] = totals[:speed_rest_hours]
+      data[:parallel_rest_hours] = totals[:parallel_rest_hours]
+      data[:parallel_speed_rest_hours] = totals[:parallel_speed_rest_hours]
+      data[:total] = totals[:total]
+    end
+    data
+  end
+
+  def version_api_json(version)
+    project = version.project
+    data = {
+      :id => version.id,
+      :project => { :id => project.id, :name => project.name },
+      :name => version.name,
+      :status => version.status,
+      :effective_date => version.effective_date,
+      :completed_percent => version.completed_percent,
+      :closed_percent => version.closed_percent,
+      :issues_count => version.issues_count,
+      :completed => version.completed?,
+      :overdue => version.overdue?
+    }
+    if can_view_estimated_hours?(project)
+      data[:estimated_hours] = version.estimated_hours
+      data[:estimated_speed] = version.estimated_speed
+    end
+    if can_view_time_entries?(project) && can_view_estimated_hours?(project)
+      data[:spent_hours] = version.spent_hours
+      data[:rest_hours] = version.rest_hours
+      data[:speed_rest_hours] = version.speed_rest_hours
+      data[:parallel_rest_hours] = version.parallel_rest_hours
+      data[:parallel_speed_rest_hours] = version.parallel_speed_rest_hours
+    end
+    data
+  end
 
   def generate_milestone_csv(milestone, totals)
     CSV.generate(headers: true) do |csv|

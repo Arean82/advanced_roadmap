@@ -50,4 +50,57 @@ class AdvancedRoadmapViewsTest < Redmine::IntegrationTest
     assert_response :success
     assert_includes response.body, 'CSV Milestone'
   end
+
+  def test_milestone_new_page_renders
+    get '/projects/1/milestones/new'
+    assert_response :success
+    assert_select 'form'
+  end
+
+  def test_create_milestone_html
+    version = Version.find(3)
+    assert_difference 'Milestone.count' do
+      post(
+        '/projects/1/milestones',
+        :params => {
+          :milestone => { :name => 'HTML Milestone', :milestone_effective_date => '2030-02-01' },
+          :versions => [version.id]
+        }
+      )
+    end
+    assert_response :redirect
+
+    milestone = Milestone.order(:id).last
+    assert_equal 'HTML Milestone', milestone.name
+    assert_equal [version.id], milestone.versions.pluck(:id)
+  end
+
+  def test_update_milestone_html
+    milestone = Milestone.create!(
+      :name => 'Before Update',
+      :project => Project.find(1),
+      :user => User.find(1)
+    )
+
+    patch(
+      "/milestones/#{milestone.id}",
+      :params => { :milestone => { :name => 'After Update' }, :versions => [Version.find(3).id] }
+    )
+    assert_response :redirect
+    assert_equal 'After Update', milestone.reload.name
+    assert_equal [Version.find(3).id], milestone.versions.pluck(:id)
+  end
+
+  def test_destroy_milestone_html
+    milestone = Milestone.create!(
+      :name => 'Delete Me',
+      :project => Project.find(1),
+      :user => User.find(1)
+    )
+
+    assert_difference 'Milestone.count', -1 do
+      delete "/milestones/#{milestone.id}"
+    end
+    assert_response :redirect
+  end
 end

@@ -14,6 +14,15 @@ class Milestone < ActiveRecord::Base
   validates_uniqueness_of :name, :scope => [:project_id]
   validates_length_of :name, :maximum => 60
   validate :validate_milestone_effective_date
+
+  scope :visible, (lambda do |*args|
+    joins(:project).
+      where(Project.allowed_to_condition(args.first || User.current, :view_issues))
+  end)
+
+  def visible?(user = User.current)
+    user.allowed_to?(:view_issues, project)
+  end
   
   def validate_milestone_effective_date
     return if milestone_effective_date.blank?

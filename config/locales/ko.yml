@@ -19,3 +19,4 @@ ko:
   notice_unable_delete_milestone: "%{milestone_label} 삭제할 수 없습니다."
   permission_manage_milestones: "마일스톤 관리"
   permission_view_issue_estimated_hours: "평가 시간 보기"
+  error_invalid_version_ids: "잘못된 버전 ID: %{ids}"

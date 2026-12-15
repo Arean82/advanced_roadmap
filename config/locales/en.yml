@@ -28,3 +28,4 @@ en:
   notice_unable_delete_milestone: "Unable to delete %{milestone_label}."
   permission_manage_milestones: "Manage milestones"
   permission_view_issue_estimated_hours: "View estimated hours"
+  error_invalid_version_ids: "Invalid version id: %{ids}"

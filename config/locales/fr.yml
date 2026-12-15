@@ -19,3 +19,4 @@ fr:
   notice_unable_delete_milestone: "Impossible de supprimer le %{milestone_label}."
   permission_manage_milestones: "Gestion des jalons"
   permission_view_issue_estimated_hours: "Voir estimé heures"
+  error_invalid_version_ids: "Identifiant de version non valide : %{ids}"

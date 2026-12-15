@@ -39,8 +39,9 @@ It is a modern fork of the original [advanced roadmap](https://redmine.ociotec.c
 ### Exports and API
 
 - **CSV export** — download full milestone metrics and per-version breakdowns from a milestone page.
-- **JSON API** — read milestone and version data from `/milestones.json`, `/projects/:project_id/milestones.json` and `/milestones/:id.json`.
-- **API authentication** — the controller accepts Redmine API authentication as well as normal session authentication.
+- **REST API** — full milestone CRUD (`index`, `show`, `create`, `update`, `destroy`) in JSON and XML, plus milestone effort totals and per-version metrics.
+- **API authentication** — supports Redmine API keys, HTTP Basic auth, OAuth and normal session authentication.
+- **Permission-aware responses** — milestone visibility follows `view_issues`; effort fields are filtered by `view_issue_estimated_hours` and `view_time_entries`.
 
 ### Access control and localization
 
@@ -118,9 +119,9 @@ Open **Administration → Plugins → Advanced roadmap → Configure**.
 | Permission | Scope | Purpose |
 | --- | --- | --- |
 | `view_issue_estimated_hours` | Project module `issue_tracking` | View estimated hours and derived effort metrics. |
-| `manage_milestones` | Global permission | Create, edit and delete milestones from project settings and milestone pages. |
+| `manage_milestones` | Global permission | Create, edit and delete milestones via project settings, milestone pages and the API. |
 
-Time-tracking metrics on roadmap and version pages require both `view_time_entries` and `view_issue_estimated_hours`.
+Reading milestones (HTML and API) requires `view_issues` on the milestone's project. Time-tracking metrics on roadmap and version pages, and the corresponding API fields, require both `view_time_entries` and `view_issue_estimated_hours`.
 
 ## Usage
 
@@ -134,59 +135,129 @@ The normal Redmine version page is enhanced with the plugin's speed ratio, remai
 
 Open **Project → Settings → Milestones** to create a milestone, set its due date and select the versions it contains. The milestone page displays grouped versions, totals, status and risk warnings, and links to CSV and JSON exports.
 
-### Exports and JSON API
+### Exports and API
 
-CSV export:
+The milestones controller exposes a full read/write REST API in JSON and XML, plus a CSV export. Requests must be authenticated with a Redmine API key (via the `X-Redmine-API-Key` header, the `key` parameter, HTTP Basic auth, or OAuth) when REST API access is enabled in Redmine.
 
-```text
-GET /milestones/:id.csv
-```
+#### Endpoints
 
-JSON endpoints:
+| Method | Endpoint | Action | Permission |
+| --- | --- | --- | --- |
+| GET | `/milestones.json` | List all visible milestones | Read (`view_issues` on each milestone's project) |
+| GET | `/projects/:project_id/milestones.json` | List milestones of one project | Read (`view_issues` on the project) |
+| GET | `/milestones/:id.json` | Show a milestone with totals and versions | Read (`view_issues` on the project) |
+| GET | `/milestones/:id.csv` | Download the milestone metrics as CSV | Read (`view_issues` on the project) |
+| POST | `/projects/:project_id/milestones.json` | Create a milestone | `manage_milestones` |
+| PATCH/PUT | `/milestones/:id.json` | Update a milestone | `manage_milestones` |
+| DELETE | `/milestones/:id.json` | Delete a milestone | `manage_milestones` |
 
-```text
-GET /projects/:project_id/milestones.json
-GET /milestones.json
-GET /milestones/:id.json
-```
+Every `.json` endpoint also accepts `.xml`.
 
-Example response shape for `GET /milestones/:id.json`:
+#### Read endpoints
+
+List responses include pagination metadata. Use `limit` (1-100, default 25) and `offset` (or `page`):
 
 ```json
 {
-  "milestone": {
-    "id": 1,
-    "name": "Release 4.1",
-    "description": "Next release",
-    "milestone_effective_date": "2026-12-31",
-    "completed": false,
-    "overdue": false,
-    "at_risk": false,
-    "totals": {
-      "estimated_hours": 40.0,
-      "spent_hours": 12.0,
-      "rest_hours": 28.0,
-      "parallel_rest_hours": 28.0,
-      "completed_pourcent": 30.0
-    },
-    "versions": [
-      {
-        "id": 10,
-        "name": "v4.1",
-        "status": "open",
-        "effective_date": "2026-12-31",
-        "completed_percent": 30,
-        "closed_percent": 10,
+  "milestones": [
+    {
+      "id": 1,
+      "project": { "id": 1, "name": "eCookbook" },
+      "name": "Release 4.1",
+      "description": "Next release",
+      "milestone_effective_date": "2026-12-31",
+      "completed": false,
+      "overdue": false,
+      "at_risk": false,
+      "versions_count": 1,
+      "totals": {
+        "completed_pourcent": 30.0,
+        "closed_pourcent": 10.0,
+        "issues_count": 4,
+        "open_issues_count": 3,
+        "closed_issues_count": 1,
         "estimated_hours": 40.0,
         "spent_hours": 12.0,
-        "rest_hours": 28.0
-      }
-    ]
-  }
+        "rest_hours": 28.0,
+        "speed_rest_hours": 28.0,
+        "parallel_rest_hours": 28.0,
+        "parallel_speed_rest_hours": 28.0,
+        "total": 40.0
+      },
+      "created_on": "2026-12-01T10:00:00Z",
+      "updated_on": "2026-12-01T10:00:00Z"
+    }
+  ],
+  "total_count": 1,
+  "offset": 0,
+  "limit": 25
 }
 ```
 
-Milestone creation and updates are performed through the Redmine HTML forms by users with `manage_milestones`.
+`GET /milestones/:id.json` returns `{ "milestone": { ... } }` with the same fields plus a `versions` array. Each version entry includes `id`, `project`, `name`, `status`, `effective_date`, `completed_percent`, `closed_percent`, `issues_count`, `completed`, `overdue`, and — when the user is allowed to view them — `estimated_hours`, `estimated_speed`, `spent_hours`, `rest_hours`, `speed_rest_hours`, `parallel_rest_hours` and `parallel_speed_rest_hours`.
+
+Effort fields are filtered by permission: `estimated_hours` requires `view_issue_estimated_hours`; spent/remaining/parallel fields require both `view_time_entries` and `view_issue_estimated_hours`. Versions the current user cannot view are omitted from the milestone response and from its totals.
+
+#### Write endpoints
+
+Create a milestone. `milestone` holds the safe attributes (`name`, `description`, `milestone_effective_date`) and `version_ids` is an optional array of Redmine version ids to attach:
+
+```text
+POST /projects/1/milestones.json
+Content-Type: application/json
+X-Redmine-API-Key: <key>
+
+{
+  "milestone": {
+    "name": "Release 4.1",
+    "description": "Next release",
+    "milestone_effective_date": "2026-12-31"
+  },
+  "version_ids": [10, 11]
+}
+```
+
+Responses:
+
+| Case | Status | Body |
+| --- | --- | --- |
+| Created | `201 Created` with `Location: /milestones/:id` | `{ "milestone": { ... } }` |
+| Validation failure | `422 Unprocessable Content` | `{ "errors": ["Name can't be blank", ...] }` |
+
+Update a milestone with `PATCH` or `PUT /milestones/:id.json`. Any `milestone` attributes and/or `version_ids` present replace the corresponding values (`version_ids: []` clears the attached versions; omitting `version_ids` leaves them unchanged):
+
+```text
+PATCH /milestones/1.json
+Content-Type: application/json
+X-Redmine-API-Key: <key>
+
+{
+  "milestone": { "description": "Updated description" },
+  "version_ids": [10]
+}
+```
+
+Responses:
+
+| Case | Status | Body |
+| --- | --- | --- |
+| Updated | `204 No Content` | — |
+| Validation failure | `422 Unprocessable Content` | `{ "errors": [...] }` |
+
+Delete a milestone with `DELETE /milestones/:id.json`: `204 No Content` on success. Anonymous or unauthorized requests receive `401 Unauthorized` (API) or `403 Forbidden` when a user is authenticated without the required permission. Version ids that do not exist or are not visible to the caller are rejected with `422`.
+
+#### Example XML response
+
+```xml
+<milestone>
+  <id type="integer">1</id>
+  <name>Release 4.1</name>
+  <completed type="boolean">false</completed>
+  <overdue type="boolean">false</overdue>
+</milestone>
+```
+
+(Field set matches the JSON representation.)
 
 ## Development and testing
 
@@ -195,6 +266,7 @@ The plugin test suite follows Redmine's plugin test layout:
 ```text
 test/
 ├── test_helper.rb
+├── integration/advanced_roadmap_api_test.rb
 ├── integration/advanced_roadmap_views_test.rb
 └── unit/advanced_roadmap_models_test.rb
 ```

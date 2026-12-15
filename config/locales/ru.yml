@@ -19,3 +19,4 @@ ru:
   notice_unable_delete_milestone: "Невозможно удалить %{milestone_label}."
   permission_manage_milestones: "Управление этапами"
   permission_view_issue_estimated_hours: "Открыть оценкам часов"
+  error_invalid_version_ids: "Недействительный идентификатор версии: %{ids}"

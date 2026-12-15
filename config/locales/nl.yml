@@ -19,3 +19,4 @@ nl:
   notice_unable_delete_milestone: "%{milestone_label} kan niet verwijderd worden."
   permission_manage_milestones: "Mijlpalen beheren"
   permission_view_issue_estimated_hours: "Bekijk geraamde aantal uren"
+  error_invalid_version_ids: "Ongeldige versie-ID: %{ids}"
